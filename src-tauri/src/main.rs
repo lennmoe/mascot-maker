@@ -5,8 +5,10 @@ mod game;
 mod garbro;
 mod pack;
 mod pickle;
+mod psb;
 mod rpa;
 mod rpyc;
+mod scn;
 mod shiori;
 mod text;
 
@@ -24,6 +26,7 @@ use game::Engine;
 
 const MAX_SCRIPT: u64 = 8 * 1024 * 1024;
 const MAX_SCRIPTS: usize = 5000;
+const CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
 struct Shared {
     data: PathBuf,
@@ -205,6 +208,21 @@ fn save_png(ctx: Ctx<'_>, name: String, data: String) -> Result<String, String> 
 }
 
 #[tauri::command]
+async fn cache_info(ctx: Ctx<'_>) -> Result<Value, String> {
+    blocking(&ctx, |shared| Ok(json!({ "bytes": game::cache_size(&shared.data) }))).await
+}
+
+#[tauri::command]
+async fn clear_cache(ctx: Ctx<'_>) -> Result<Value, String> {
+    blocking(&ctx, |shared| {
+        *shared.engine.lock().unwrap() = Engine::default();
+        game::clear_cache(&shared.data);
+        Ok(json!({ "bytes": game::cache_size(&shared.data) }))
+    })
+    .await
+}
+
+#[tauri::command]
 fn load_project(ctx: Ctx<'_>) -> Value {
     fs::read(project_dir(&ctx.data).join("project.json"))
         .ok()
@@ -321,6 +339,8 @@ fn main() {
             };
             app.asset_protocol_scope().allow_directory(&data, true)?;
             fs::create_dir_all(&data)?;
+            let trimmed = data.clone();
+            std::thread::spawn(move || game::trim_cache(&trimmed, CACHE_LIMIT));
             app.manage(Arc::new(Shared { data, engine: Mutex::new(Engine::default()) }));
             Ok(())
         })
@@ -346,7 +366,9 @@ fn main() {
             save_copy,
             reveal,
             check_update,
-            install_update
+            install_update,
+            cache_info,
+            clear_cache
         ])
         .run(tauri::generate_context!())
         .expect("Mascot Maker failed to start");
