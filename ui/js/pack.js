@@ -44,23 +44,87 @@ function pickMain() {
   });
 }
 
-function moveVoice(from, index, to) {
-  if (from === to) {
+const GUESSES = [
+  ["back", ["おかえり", "お帰り", "戻ってきた", "待ってた", "待ってました"], ["welcome back", "you're back", "you came back"]],
+  ["stop", ["おやすみ", "さようなら", "さよなら", "またね", "また明日", "じゃあね", "じゃあな", "お疲れ", "おつかれ", "バイバイ"], ["goodbye", "good night", "bye", "see you"]],
+  ["start", ["おはよう", "こんにちは", "こんばんは", "よろしく", "ようこそ", "はじめまして", "始めよう", "始めましょう", "いらっしゃい"], ["hello", "good morning", "good evening", "welcome", "nice to meet you", "let's begin", "let's start"]],
+  ["screenshot", ["写真", "撮", "カメラ", "チーズ"], ["photo", "picture", "camera", "cheese"]],
+  ["poke", ["きゃっ", "きゃあ", "ひゃっ", "ひゃん", "触", "さわら", "さわっ", "くすぐ", "やめて", "なにするの", "何するの", "えっち", "いたっ", "痛い"], ["stop it", "don't touch", "eek", "kyaa", "ouch"]],
+  ["idle", ["暇", "ひま", "退屈", "眠い", "ねむい", "ふわぁ", "どうしたの"], ["bored", "sleepy", "are you there"]],
+  ["section", ["次の章", "新しい章", "いよいよ"], ["next chapter", "new chapter"]],
+];
+
+function guessMoment(text) {
+  const line = (text || "").toLowerCase();
+  if (!line.trim()) {
+    return null;
+  }
+  for (const [moment, japanese, english] of GUESSES) {
+    if (japanese.some((word) => line.includes(word))) {
+      return moment;
+    }
+    if (english.some((word) => new RegExp(`(^|[^a-z])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`).test(line))) {
+      return moment;
+    }
+  }
+  return null;
+}
+
+function autoSort() {
+  const project = store.project;
+  const kept = [];
+  let moved = 0;
+  for (const item of project.box) {
+    const moment = guessMoment(item.text);
+    if (moment) {
+      project.moments[moment].pairs.push(item);
+      moved += 1;
+    } else {
+      kept.push(item);
+    }
+  }
+  project.box = kept;
+  store.save();
+  draw();
+  toast(
+    moved
+      ? `Sorted ${moved} voice${moved === 1 ? "" : "s"}${kept.length ? `. ${kept.length} had no clear moment and stay in the box` : ""}.`
+      : "No line clearly fits a moment. Drag them by hand.",
+    { bad: !moved },
+  );
+}
+
+function listOf(key) {
+  return key === "box" ? store.project.box : store.project.moments[key].pairs;
+}
+
+function moveVoice(from, index, to, at = null) {
+  const source = listOf(from);
+  const target = listOf(to);
+  let place = at === null ? target.length : at;
+  if (from === to && (place === index || place === index + 1)) {
     return;
   }
-  const project = store.project;
-  const list = from === "box" ? project.box : project.moments[from].pairs;
-  const [item] = list.splice(index, 1);
+  const [item] = source.splice(index, 1);
   if (!item) {
     return;
   }
-  if (to === "box") {
-    project.box.push(item);
-  } else {
-    project.moments[to].pairs.push(item);
+  if (from === to && place > index) {
+    place -= 1;
   }
+  target.splice(Math.min(place, target.length), 0, item);
   store.save();
   draw();
+}
+
+function dropPlace(zone, x, y) {
+  const row = document.elementFromPoint(x, y)?.closest("[data-at]");
+  if (!row || !zone.contains(row)) {
+    return { row: null, at: null, after: false };
+  }
+  const box = row.getBoundingClientRect();
+  const after = y > box.top + box.height / 2;
+  return { row, at: Number(row.dataset.at) + (after ? 1 : 0), after };
 }
 
 function draggable(node, from, index) {
@@ -71,6 +135,12 @@ function draggable(node, from, index) {
     const [startX, startY] = [event.clientX, event.clientY];
     let ghost = null;
     let over = null;
+    let place = { row: null, at: null, after: false };
+    const mark = (next) => {
+      place.row?.classList.remove("drop-before", "drop-after");
+      place = next;
+      place.row?.classList.add(place.after ? "drop-after" : "drop-before");
+    };
     const move = (moved) => {
       if (!ghost) {
         if (Math.hypot(moved.clientX - startX, moved.clientY - startY) < 5) {
@@ -90,6 +160,7 @@ function draggable(node, from, index) {
         over = target;
         over?.classList.add("drop-on");
       }
+      mark(over ? dropPlace(over, moved.clientX, moved.clientY) : { row: null, at: null, after: false });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -101,8 +172,10 @@ function draggable(node, from, index) {
       node.classList.remove("dragging");
       document.body.classList.remove("is-dragging");
       over?.classList.remove("drop-on");
+      const at = place.at;
+      mark({ row: null, at: null, after: false });
       if (over) {
-        moveVoice(from, index, over.dataset.drop);
+        moveVoice(from, index, over.dataset.drop, at);
       }
     };
     window.addEventListener("pointermove", move);
@@ -120,7 +193,7 @@ function boxItem(item, index) {
   return draggable(
     el(
       "div",
-      { class: "vchip", title: "Drag onto a moment" },
+      { class: "vchip", title: "Drag onto a moment", "data-at": index },
       playButton(item),
       el(
         "div",
@@ -164,7 +237,7 @@ function pairRow(moment, pair, index) {
   };
   const row = el(
     "div",
-    { class: `pair${pair.voice ? " voiced" : ""}`, title: pair.voice ? "Drag to another moment or back to the box" : "" },
+    { class: `pair${pair.voice ? " voiced" : ""}`, title: pair.voice ? "Drag to reorder, move to another moment, or back to the box" : "", "data-at": index },
     pair.voice ? playButton(pair) : el("span", { class: "subtle", style: { display: "grid", placeItems: "center" } }, icon("quote")),
     input,
     el("button", { class: "ghost icon danger", title: pair.voice ? "Back to the box" : "Remove", onclick: remove }, icon("x")),
@@ -422,7 +495,14 @@ export function packPage() {
       el(
         "div",
         { class: "pane box-pane", "data-drop": "box" },
-        el("div", { class: "pane-head" }, el("h3", { class: "grow" }, "Box"), boxCount),
+        el(
+          "div",
+          { class: "pane-head" },
+          el("h3", {}, "Box"),
+          boxCount,
+          el("span", { class: "grow" }),
+          el("button", { class: "ghost small", title: "Put each voice in the moment its line fits", onclick: autoSort }, "Sort for me"),
+        ),
         el("div", { class: "subtle small box-tip" }, "Drag a voice onto a moment. The 1st voice of a moment says its 1st line."),
         box,
       ),
