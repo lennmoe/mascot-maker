@@ -416,6 +416,7 @@ export function blankProject() {
     schemes: {},
     moments: Object.fromEntries(EVENTS.map(([key]) => [key, { pairs: [], sprites: [] }])),
     muted: [],
+    box: [],
     reading: [],
     links: {},
     groupNames: {},
@@ -453,6 +454,7 @@ export function fixProject(project) {
   const blank = blankProject();
   const fixed = { ...blank, ...(project || {}) };
   fixed.moments = { ...blank.moments, ...(fixed.moments || {}) };
+  fixed.box = Array.isArray(fixed.box) ? fixed.box : [];
   for (const [key] of EVENTS) {
     fixed.moments[key] = { pairs: [], sprites: [], ...fixed.moments[key] };
   }
@@ -503,15 +505,23 @@ export function momentSelect(value, onchange) {
   return select;
 }
 
-export async function keepVoice(source, entry, moment) {
-  const reply = await invoke("preview", { source: source.path, entry: entry[0], kind: "audio" });
+export function inBox(stem) {
+  return store.project.box.some((item) => item.stem.toLowerCase() === stem.toLowerCase());
+}
+
+export async function keepVoice(source, entry) {
   const stem = stemOf(entry[0]);
+  if (inBox(stem)) {
+    toast("Already in the box");
+    return;
+  }
+  const reply = await invoke("preview", { source: source.path, entry: entry[0], kind: "audio" });
   const file = await invoke("keep_file", { path: reply.file, name: stem });
   const link = store.project.links[stem.toLowerCase()];
   const text = store.project.addText && link ? link.text : "";
-  store.project.moments[moment].pairs.push({ voice: file, stem, text, speaker: link?.speaker || "" });
+  store.project.box.push({ voice: file, stem, text, speaker: link?.speaker || "" });
   store.save();
-  toast(`Added to “${eventLabel(moment)}”`);
+  toast(`In the box (${store.project.box.length}). Sort them in Finish & send.`);
 }
 
 export async function keepSprite(path, moment, name) {
