@@ -1,6 +1,6 @@
-import { fill, allEntries, askText, hint, eventLabel, el, failed, icon, invoke, keepVoice, listen, momentSelect, nowPlaying, play, stemOf, store, toast, virtualList } from "./lib.js";
+import { fill, allEntries, askText, hint, eventLabel, el, failed, icon, inBox, invoke, keepVoice, listen, nowPlaying, play, stemOf, store, toast, virtualList } from "./lib.js";
 
-const ui = { group: null, query: "", withText: false, moment: "poke", voices: [], groups: [], visible: [], finding: false };
+const ui = { group: null, query: "", withText: false, voices: [], groups: [], visible: [], finding: false };
 let refs = null;
 
 function prefixOf(name) {
@@ -100,9 +100,12 @@ function voiceRow(voice) {
         { class: "row" },
         el("span", { class: "stem ellipsis" }, voice.entry[0]),
         used.length ? el("span", { class: "used" }, `in ${used.map(eventLabel).join(", ")}`) : null,
+        inBox(voice.stem) ? el("span", { class: "used" }, "in the box") : null,
       ),
     ),
-    el("button", { class: "small", onclick: () => keepVoice(voice.source, voice.entry, ui.moment).then(drawList).catch(failed) }, icon("plus"), " Add"),
+    inBox(voice.stem)
+      ? el("button", { class: "small", disabled: true }, icon("check"), " In box")
+      : el("button", { class: "small", onclick: () => keepVoice(voice.source, voice.entry).then(drawList).catch(failed) }, icon("plus"), " Add"),
   );
 }
 
@@ -201,7 +204,6 @@ export function voicesPage() {
   const stats = el("span", { class: "muted small" });
   const groups = el("div", { class: "pane-body" });
   const listBox = el("div", { class: "pane-body" });
-  const moment = momentSelect(ui.moment, (value) => (ui.moment = value));
   const node = el(
     "section",
     {},
@@ -214,7 +216,7 @@ export function voicesPage() {
       el("label", { class: "row small muted" }, only, "Only with a line"),
       search,
     ),
-    hint("Click “Find lines in scripts” once. Then pick a character, play voices, and add the ones you like to a moment. Double-click a character to rename it."),
+    hint("Click “Find lines in scripts” once. Then pick a character, play voices, and add the ones you like to the box. In Finish & send, drag them onto the moments. Double-click a character to rename it."),
     el(
       "div",
       { class: "panes", style: { gridTemplateColumns: "260px minmax(0, 1fr)" } },
@@ -225,8 +227,7 @@ export function voicesPage() {
         el(
           "div",
           { class: "pane-head" },
-          el("span", { class: "muted small" }, "Add to"),
-          moment,
+          el("span", { class: "grow" }),
           el("label", { class: "row small muted", title: "The line found in the scripts becomes what the mascot says" }, addText, "with its line"),
         ),
         listBox,
