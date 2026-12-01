@@ -387,6 +387,28 @@ function section(title, ...children) {
   return el("div", { class: "preview-section" }, el("div", { class: "section-title" }, title), ...children);
 }
 
+async function openNested(item, button) {
+  const label = `${item.source.name} › ${item.entry[0].split("/").pop()}`;
+  if (!store.game.sources.some((source) => source.name === label)) {
+    button.disabled = true;
+    button.textContent = "Opening…";
+    try {
+      const source = await invoke("open_nested", { source: item.source.path, entry: item.entry[0], label });
+      store.game.sources = sortSources([...store.game.sources, source]);
+      store.emit("sources");
+    } catch (error) {
+      failed(error);
+      button.disabled = false;
+      button.textContent = "Open what's inside";
+      return;
+    }
+  }
+  ui.source = store.game.sources.findIndex((source) => source.name === label);
+  ui.selected = null;
+  drawSources();
+  drawEntries();
+}
+
 async function showPreview(item, index) {
   const token = ++previewToken;
   const [name, bytes, kind] = item.entry;
@@ -401,6 +423,18 @@ async function showPreview(item, index) {
   fill(box, head, el("div", { class: "muted small" }, "Opening…"));
   const base = [fact("File size", size(bytes)), fact("Archive", item.source.name), fact("Path", name)];
   try {
+    if (kind === "archive") {
+      const open = el("button", { class: "primary" }, "Open what's inside");
+      open.onclick = () => openNested(item, open);
+      fill(
+        box,
+        head,
+        el("p", { class: "muted" }, "This file is an archive of its own, like a picture made of layers. Open it to see its files."),
+        el("div", { class: "row" }, open),
+        el("dl", { class: "facts-table" }, base),
+      );
+      return;
+    }
     if (kind === "image" || kind === "other") {
       const reply = await invoke("preview", { source: item.source.path, entry: name, kind: "image" });
       if (token !== previewToken) {
@@ -494,9 +528,7 @@ async function showPreview(item, index) {
           el(
             "div",
             { class: "add-to" },
-            el("span", { class: "muted small" }, "Say it"),
-            momentSelect(ui.moment, (value) => (ui.moment = value)),
-            el("button", { class: "primary", onclick: () => keepVoice(item.source, item.entry, ui.moment).catch(failed) }, icon("plus"), " Add voice"),
+            el("button", { class: "primary", onclick: () => keepVoice(item.source, item.entry).catch(failed) }, icon("plus"), " Add to the box"),
           ),
         ),
       );
