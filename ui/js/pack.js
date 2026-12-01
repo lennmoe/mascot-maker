@@ -1,4 +1,4 @@
-import { fill, EVENTS, hint, LINE_KEY, el, failed, fileUrl, icon, invoke, modal, nowPlaying, pickSave, play, store, toast } from "./lib.js";
+import { fill, EVENTS, LINE_KEY, el, failed, fileUrl, icon, invoke, modal, nowPlaying, pickSave, play, store, toast } from "./lib.js";
 
 const HINTS = {
   start: "{name} becomes the VN's title.",
@@ -44,34 +44,132 @@ function pickMain() {
   });
 }
 
+function moveVoice(from, index, to) {
+  if (from === to) {
+    return;
+  }
+  const project = store.project;
+  const list = from === "box" ? project.box : project.moments[from].pairs;
+  const [item] = list.splice(index, 1);
+  if (!item) {
+    return;
+  }
+  if (to === "box") {
+    project.box.push(item);
+  } else {
+    project.moments[to].pairs.push(item);
+  }
+  store.save();
+  draw();
+}
+
+function draggable(node, from, index) {
+  node.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || event.target.closest("button, input, textarea, select")) {
+      return;
+    }
+    const [startX, startY] = [event.clientX, event.clientY];
+    let ghost = null;
+    let over = null;
+    const move = (moved) => {
+      if (!ghost) {
+        if (Math.hypot(moved.clientX - startX, moved.clientY - startY) < 5) {
+          return;
+        }
+        ghost = node.cloneNode(true);
+        ghost.classList.add("drag-ghost");
+        ghost.style.width = `${node.offsetWidth}px`;
+        document.body.append(ghost);
+        node.classList.add("dragging");
+        document.body.classList.add("is-dragging");
+      }
+      ghost.style.transform = `translate(${moved.clientX + 10}px, ${moved.clientY + 6}px)`;
+      const target = document.elementFromPoint(moved.clientX, moved.clientY)?.closest("[data-drop]") || null;
+      if (target !== over) {
+        over?.classList.remove("drop-on");
+        over = target;
+        over?.classList.add("drop-on");
+      }
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (!ghost) {
+        return;
+      }
+      ghost.remove();
+      node.classList.remove("dragging");
+      document.body.classList.remove("is-dragging");
+      over?.classList.remove("drop-on");
+      if (over) {
+        moveVoice(from, index, over.dataset.drop);
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  });
+  return node;
+}
+
+function playButton(item) {
+  const playing = nowPlaying() === item.voice;
+  return el("button", { class: "ghost icon", title: item.stem || "Play", onclick: () => play(item.voice, item.voice) }, icon(playing ? "stop" : "play"));
+}
+
+function boxItem(item, index) {
+  return draggable(
+    el(
+      "div",
+      { class: "vchip", title: "Drag onto a moment" },
+      playButton(item),
+      el(
+        "div",
+        { class: "vchip-text" },
+        el("div", { class: "ellipsis" }, item.speaker ? el("b", {}, `${item.speaker} `) : null, item.text || el("span", { class: "subtle" }, "No line")),
+        el("div", { class: "stem ellipsis" }, item.stem),
+      ),
+      el(
+        "button",
+        {
+          class: "ghost icon danger",
+          title: "Take out of the box",
+          onclick: () => {
+            store.project.box.splice(index, 1);
+            store.save();
+            draw();
+          },
+        },
+        icon("x"),
+      ),
+    ),
+    "box",
+    index,
+  );
+}
+
 function pairRow(moment, pair, index) {
   const input = el("input", { type: "text", value: pair.text, placeholder: pair.voice ? "What it says (shown in the bubble)" : "A line" });
   input.oninput = () => {
     pair.text = input.value;
     store.save();
   };
-  const playing = pair.voice && nowPlaying() === pair.voice;
-  return el(
+  const remove = () => {
+    if (pair.voice) {
+      moveVoice(moment, index, "box");
+      return;
+    }
+    store.project.moments[moment].pairs.splice(index, 1);
+    store.save();
+    draw();
+  };
+  const row = el(
     "div",
-    { class: "pair" },
-    pair.voice
-      ? el("button", { class: "ghost icon", title: pair.stem || "Play", onclick: () => play(pair.voice, pair.voice) }, icon(playing ? "stop" : "play"))
-      : el("span", { class: "subtle", style: { display: "grid", placeItems: "center" } }, icon("quote")),
+    { class: `pair${pair.voice ? " voiced" : ""}`, title: pair.voice ? "Drag to another moment or back to the box" : "" },
+    pair.voice ? playButton(pair) : el("span", { class: "subtle", style: { display: "grid", placeItems: "center" } }, icon("quote")),
     input,
-    el(
-      "button",
-      {
-        class: "ghost icon danger",
-        title: "Remove",
-        onclick: () => {
-          store.project.moments[moment].pairs.splice(index, 1);
-          store.save();
-          draw();
-        },
-      },
-      icon("x"),
-    ),
+    el("button", { class: "ghost icon danger", title: pair.voice ? "Back to the box" : "Remove", onclick: remove }, icon("x")),
   );
+  return pair.voice ? draggable(row, moment, index) : row;
 }
 
 function momentCard([key, label]) {
@@ -80,20 +178,21 @@ function momentCard([key, label]) {
   talks.onchange = () => {
     store.project.muted = talks.checked ? store.project.muted.filter((item) => item !== key) : [...store.project.muted, key];
     store.save();
+    draw();
   };
   const voices = data.pairs.filter((pair) => pair.voice).length;
   return el(
     "div",
-    { class: "card moment" },
+    { class: `card moment${talks.checked ? "" : " quiet"}`, "data-drop": key },
     el(
       "div",
       { class: "moment-head" },
       talks,
       el("h3", { class: "grow" }, label),
-      el("span", { class: "muted small" }, `${voices} voice${voices === 1 ? "" : "s"} · ${data.pairs.length} line${data.pairs.length === 1 ? "" : "s"}`),
+      el("span", { class: "muted small" }, voices ? `${voices} voice${voices === 1 ? "" : "s"}` : ""),
     ),
     HINTS[key] ? el("div", { class: "subtle small" }, HINTS[key]) : null,
-    data.pairs.map((pair, index) => pairRow(key, pair, index)),
+    data.pairs.length ? data.pairs.map((pair, index) => pairRow(key, pair, index)) : el("div", { class: "drop-hint" }, "Drop voices here"),
     el(
       "div",
       { class: "row" },
@@ -108,9 +207,8 @@ function momentCard([key, label]) {
           },
         },
         icon("plus"),
-        " Line",
+        " Line without voice",
       ),
-      el("button", { class: "ghost small", onclick: () => store.emit("show", "voices") }, icon("audio"), " Voices"),
     ),
     data.sprites.length
       ? el(
@@ -252,45 +350,31 @@ async function sendToShiori() {
   }
 }
 
-function drawChecklist() {
-  const project = store.project;
-  const moments = Object.values(project.moments);
-  const voices = moments.reduce((sum, moment) => sum + moment.pairs.filter((pair) => pair.voice).length, 0);
-  const lines = moments.reduce((sum, moment) => sum + moment.pairs.filter((pair) => pair.text.trim()).length, 0) + project.reading.filter((line) => line.trim()).length;
-  const sprites = moments.reduce((sum, moment) => sum + moment.sprites.length, 0);
-  const item = (ok, text, optional = false) =>
-    el("div", { class: `check ${ok ? "ok" : optional ? "maybe" : "todo"}` }, icon(ok ? "check" : optional ? "info" : "x"), text);
-  fill(
-    refs.checklist,
-    item(!!project.image, project.image ? "Main picture" : "Main picture (needed)"),
-    item(!!project.name.trim(), project.name.trim() ? `Name: ${project.name.trim()}` : "Name", true),
-    item(voices > 0, `${voices} voice${voices === 1 ? "" : "s"}`, true),
-    item(lines > 0, `${lines} line${lines === 1 ? "" : "s"}`, true),
-    item(sprites > 0, `${sprites} sprite${sprites === 1 ? "" : "s"}`, true),
-  );
-  refs.send.disabled = !project.image;
-}
-
 function draw() {
   if (!refs) {
     return;
   }
   const project = store.project;
-  drawChecklist();
-  fill(refs.picture, 
-    project.image ? el("img", { src: fileUrl(project.image), alt: "" }) : el("div", { class: "muted small", style: { padding: "20px", textAlign: "center" } }, "No main picture yet"),
-  );
+  fill(refs.picture, project.image ? el("img", { src: fileUrl(project.image), alt: "" }) : el("span", { class: "subtle", title: "Pick a main picture" }, icon("image")));
   refs.name.value = project.name;
   refs.height.value = project.height;
   refs.heightText.textContent = `${project.height}px`;
   refs.volume.value = project.volume;
   refs.volumeText.textContent = `${project.volume}%`;
+  refs.send.disabled = !project.image;
+  refs.send.title = project.image ? "" : "Pick a main picture first";
+  refs.boxCount.textContent = project.box.length ? String(project.box.length) : "";
+  fill(
+    refs.box,
+    project.box.length
+      ? project.box.map(boxItem)
+      : el("div", { class: "empty small" }, el("b", {}, "The box is empty"), "Add voices in Pick voices. They land here, ready to drag onto a moment."),
+  );
   fill(refs.moments, ...EVENTS.map(momentCard), readingCard());
 }
 
 export function packPage() {
-  const picture = el("div", { class: "main-pic checker", title: "Change the main picture", style: { cursor: "pointer" } });
-  picture.onclick = pickMain;
+  const picture = el("button", { class: "pack-pic checker", title: "Change the main picture", onclick: pickMain });
   const name = el("input", { type: "text", placeholder: "Mascot name", maxLength: 40 });
   name.oninput = () => {
     store.project.name = name.value;
@@ -311,43 +395,42 @@ export function packPage() {
     store.save();
   };
   const moments = el("div", { class: "moments" });
-  const checklist = el("div", { class: "checklist" });
+  const box = el("div", { class: "box-list" });
+  const boxCount = el("span", { class: "n" });
   const shioriNote = el("div", { class: "subtle small" });
-  const send = el("button", { class: "primary big", onclick: sendToShiori }, icon("send"), " Send to Shiori");
+  const send = el("button", { class: "primary", onclick: sendToShiori }, icon("send"), " Send to Shiori");
   const node = el(
     "section",
     {},
     el(
       "div",
-      { class: "pane-body" },
-      hint("Give your mascot a name, check what it says in each moment, then press Send to Shiori. Voices go with lines in order: the 1st voice of a moment says its 1st line."),
+      { class: "pack-head" },
+      picture,
       el(
         "div",
-        { class: "pack-top" },
-        el("div", { style: { display: "grid", gap: "8px" } }, picture, el("button", { class: "small", onclick: pickMain }, "Change picture")),
-        el(
-          "div",
-          { class: "pack-fields" },
-          el("h2", {}, "Your mascot"),
-          el("label", { class: "field" }, "Name", name),
-          el("label", { class: "field" }, el("span", {}, "Height on the desktop ", heightText), height),
-          el("label", { class: "field" }, el("span", {}, "Voice volume ", volumeText), volume),
-          checklist,
-          el(
-            "div",
-            { class: "row wrap" },
-            send,
-            el("button", { onclick: exportPack }, icon("download"), " Save as file…"),
-          ),
-          shioriNote,
-        ),
+        { class: "pack-fields" },
+        name,
+        el("label", { class: "slider" }, el("span", {}, "Size ", heightText), height),
+        el("label", { class: "slider" }, el("span", {}, "Volume ", volumeText), volume),
       ),
-      moments,
+      el("span", { class: "grow" }),
+      el("div", { class: "pack-send" }, el("div", { class: "row" }, el("button", { onclick: exportPack }, icon("download"), " Save as file"), send), shioriNote),
+    ),
+    el(
+      "div",
+      { class: "pack-body" },
+      el(
+        "div",
+        { class: "pane box-pane", "data-drop": "box" },
+        el("div", { class: "pane-head" }, el("h3", { class: "grow" }, "Box"), boxCount),
+        el("div", { class: "subtle small box-tip" }, "Drag a voice onto a moment. The 1st voice of a moment says its 1st line."),
+        box,
+      ),
+      el("div", { class: "pane-body" }, moments),
     ),
   );
-  refs = { picture, name, height, heightText, volume, volumeText, moments, checklist, shioriNote, send };
+  refs = { picture, name, height, heightText, volume, volumeText, moments, box, boxCount, shioriNote, send };
   refreshShiori();
-  store.on("project", drawChecklist);
   store.on("reset", draw);
   store.on("playing", () => node.classList.contains("on") && draw());
   draw();
