@@ -3,6 +3,7 @@ import { gamePage, scanFolder } from "./game.js";
 import { composerPage } from "./composer.js";
 import { voicesPage } from "./voices.js";
 import { packPage } from "./pack.js";
+import { THEMES, applyPalette, resolveTheme } from "./themes.js";
 
 const TABS = [
   ["game", "Find files", "archive", gamePage],
@@ -14,15 +15,15 @@ const TABS = [
 const tabs = document.getElementById("tabs");
 const main = document.getElementById("main");
 const pill = document.getElementById("garbro");
+const themePick = document.getElementById("theme");
 const pages = new Map();
 let current = "game";
 
 function counts() {
   const project = store.project;
-  const moments = Object.values(project.moments);
   return {
     sprites: project.layers.length || null,
-    voices: moments.reduce((sum, moment) => sum + moment.pairs.filter((pair) => pair.voice).length, 0) || null,
+    voices: project.box.length || null,
   };
 }
 
@@ -55,9 +56,29 @@ store.on("project", drawTabs);
 
 function drawPill(status) {
   pill.replaceChildren(
-    el("span", { class: `dot${status.installed ? " on" : ""}` }),
-    status.installed ? `GARbro-Mod ${(status.version || "").replace(/^GARbro-Mod-?/i, "")}` : "GARbro not installed",
+    el("i", { class: `dot${status.installed ? " on" : ""}` }),
+    el("span", {}, status.installed ? `GARbro-Mod ${(status.version || "").replace(/^GARbro-Mod-?/i, "")}` : "GARbro not installed"),
   );
+}
+
+function setupTheme() {
+  const saved = localStorage.getItem("theme") || "system";
+  themePick.replaceChildren(
+    el("option", { value: "system" }, "Match Windows"),
+    ...Object.entries(THEMES).map(([key, theme]) => el("option", { value: key }, theme.label)),
+  );
+  themePick.value = saved === "system" || THEMES[saved] ? saved : "system";
+  const apply = () => applyPalette(resolveTheme(themePick.value));
+  apply();
+  themePick.onchange = () => {
+    localStorage.setItem("theme", themePick.value);
+    apply();
+  };
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+    if (themePick.value === "system") {
+      apply();
+    }
+  });
 }
 
 function setupScreen(onReady) {
@@ -185,5 +206,6 @@ async function offerUpdate() {
   document.body.append(bar);
 }
 
+setupTheme();
 start().catch(failed);
 offerUpdate();
