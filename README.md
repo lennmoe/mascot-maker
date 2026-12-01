@@ -17,7 +17,7 @@ Open a game's folder, pull out its character sprites and voice lines, put a spri
 | --- | --- | --- |
 | Ren'Py (`.rpa`, including Ren'Py 8) | ✓ (read natively) | ✓ from compiled `.rpyc` scripts |
 | BGI / Ethornell (`.arc`) | ✓ | ✓ from compiled scripts |
-| Kirikiri (`.xp3`) | ✓ (pick the game for encrypted archives) | ✓ from `.ks` scripts |
+| Kirikiri / Kirikiri Z (`.xp3`) | ✓ (pick the game for encrypted archives), layered `.pimg` pictures | ✓ from `.ks` and compiled `.scn` scripts |
 | Anything else [GARbro](https://github.com/crskycode/GARbro) opens (Siglus, CatSystem2, Majiro, NScripter, Artemis, QLIE…) | ✓ | only when the scripts are plain text |
 
 Archive reading for most engines comes from GARbro-Mod. Mascot Maker downloads it on first launch and keeps it in its own folder.
