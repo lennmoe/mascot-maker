@@ -376,6 +376,37 @@ pub fn unlock(engine: &mut Engine, data: &Path, folder: &Path, paths: &[String],
     Ok(json!({ "sources": sources, "locked": locked }))
 }
 
+pub fn open_nested(engine: &mut Engine, data: &Path, source: &str, entry: &str, label: &str) -> Result<Value, String> {
+    let request = engine.target(data, source, entry)?;
+    let file = match request["file"].as_str() {
+        Some(file) => PathBuf::from(file),
+        None => {
+            let base = Path::new(entry).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| "archive".into());
+            let out = cache_dir(data).join("nested").join(key(&[source, entry, "nested"])).join(base);
+            if !out.exists() {
+                let mut request = request;
+                request["cmd"] = json!("raw");
+                request["out"] = json!(out);
+                engine.call(data, request)?;
+            }
+            out
+        }
+    };
+    let text = file.to_string_lossy().to_string();
+    match engine.open(data, &text, None, false)? {
+        Outcome::Ready(reply, scheme) => Ok(json!({
+            "path": file,
+            "name": label,
+            "kind": "archive",
+            "format": reply["format"],
+            "scheme": scheme,
+            "entries": entries_of(&reply),
+        })),
+        Outcome::Locked(_) => Err("That archive is encrypted.".into()),
+        Outcome::Unknown => Err("GARbro can't open that file as an archive.".into()),
+    }
+}
+
 pub fn reopen(engine: &mut Engine, data: &Path, path: &str, scheme: Option<&str>) {
     let _ = engine.open(data, path, scheme, false);
 }
@@ -525,7 +556,7 @@ pub fn script(engine: &mut Engine, data: &Path, source: &str, entry: &str) -> Re
 }
 
 pub fn clear_cache(data: &Path) {
-    for folder in ["images", "audio", "raw", "probe", "rpa"] {
+    for folder in ["images", "audio", "raw", "probe", "rpa", "nested"] {
         let _ = fs::remove_dir_all(cache_dir(data).join(folder));
     }
 }
@@ -624,6 +655,22 @@ mod survey {
             let entry = source["entries"].as_array().unwrap().iter().find(|entry| entry[0].as_str().unwrap().ends_with(".webp")).unwrap()[0].as_str().unwrap().to_string();
             println!("--- webp {entry}
 {:?}", image(&mut engine, &data, source["path"].as_str().unwrap(), &entry));
+        }
+        if let Some((source, entry)) = sources.iter().find_map(|source| {
+            source["entries"].as_array().unwrap().iter().filter(|entry| entry[2] == "archive").min_by_key(|entry| entry[1].as_u64().unwrap_or(0)).map(|entry| (source["path"].as_str().unwrap().to_string(), entry[0].as_str().unwrap().to_string()))
+        }) {
+            let started = std::time::Instant::now();
+            match open_nested(&mut engine, &data, &source, &entry, "nested") {
+                Ok(inner) => {
+                    let layers = inner["entries"].as_array().unwrap();
+                    println!("--- nested {entry}: {} {} files in {:.1}s, e.g. {:?}", inner["format"], layers.len(), started.elapsed().as_secs_f64(), layers.iter().take(3).collect::<Vec<_>>());
+                    let path = inner["path"].as_str().unwrap().to_string();
+                    for layer in layers.iter().take(3) {
+                        println!("    {:?}", image(&mut engine, &data, &path, layer[0].as_str().unwrap()).map(|r| (r["width"].clone(), r["height"].clone(), r["x"].clone(), r["y"].clone())));
+                    }
+                }
+                Err(error) => println!("--- nested {entry}: ERROR {error}"),
+            }
         }
         let all: Vec<(String, Value)> = sources.iter().flat_map(|source| source["entries"].as_array().unwrap().iter().map(|entry| (source["path"].as_str().unwrap().to_string(), entry.clone()))).collect();
         let stems: std::collections::HashSet<String> = all.iter().filter(|(_, entry)| entry[2] == "audio").map(|(_, entry)| Path::new(entry[0].as_str().unwrap()).file_stem().unwrap().to_string_lossy().to_lowercase()).collect();
