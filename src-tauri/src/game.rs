@@ -561,6 +561,49 @@ pub fn clear_cache(data: &Path) {
     }
 }
 
+fn cache_files(data: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut found = Vec::new();
+    let mut stack = vec![cache_dir(data)];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in read.flatten() {
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(item.path());
+            } else {
+                let used = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                found.push((item.path(), meta.len(), used));
+            }
+        }
+    }
+    found
+}
+
+pub fn cache_size(data: &Path) -> u64 {
+    cache_files(data).iter().map(|(_, size, _)| size).sum()
+}
+
+pub fn trim_cache(data: &Path, limit: u64) {
+    let mut files = cache_files(data);
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+    if total <= limit {
+        return;
+    }
+    files.sort_by_key(|(_, _, used)| *used);
+    for (path, size, _) in files {
+        if total <= limit {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
 #[cfg(test)]
 mod live {
     use super::*;
