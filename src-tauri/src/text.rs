@@ -39,6 +39,9 @@ pub fn script_text(bytes: &[u8]) -> Option<String> {
     if crate::rpyc::is_rpyc(bytes) {
         return crate::rpyc::text(bytes);
     }
+    if crate::scn::is_scn(bytes) {
+        return crate::scn::text(bytes);
+    }
     decode(bytes)
 }
 
