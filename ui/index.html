@@ -1,18 +1,31 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-mode="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mascot Maker</title>
     <link rel="stylesheet" href="css/app.css" />
   </head>
-  <body>
-    <header>
-      <div class="brand">Mascot Maker</div>
+  <body class="main-window">
+    <aside class="sidebar">
+      <div class="brand">
+        <div>
+          <b>Mascot</b>
+          <span>Maker</span>
+        </div>
+      </div>
+
       <nav class="tabs" id="tabs"></nav>
-      <div class="garbro-pill" id="garbro"></div>
-      <button class="ghost small" id="new-mascot">New mascot</button>
-    </header>
+
+      <div class="side-bottom">
+        <div class="pill" id="garbro"></div>
+        <label class="theme-pick">
+          <span>Theme</span>
+          <select id="theme"></select>
+        </label>
+        <button class="ghost" id="new-mascot">New mascot</button>
+      </div>
+    </aside>
     <main id="main"></main>
     <script type="module" src="js/app.js"></script>
   </body>
