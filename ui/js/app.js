@@ -1,4 +1,4 @@
-import { blankProject, confirmBox, el, failed, fixProject, invoke, listen, store, toast } from "./lib.js";
+import { blankProject, confirmBox, el, failed, fixProject, invoke, listen, size, store, toast } from "./lib.js";
 import { gamePage, scanFolder } from "./game.js";
 import { composerPage } from "./composer.js";
 import { voicesPage } from "./voices.js";
@@ -16,6 +16,7 @@ const tabs = document.getElementById("tabs");
 const main = document.getElementById("main");
 const pill = document.getElementById("garbro");
 const themePick = document.getElementById("theme");
+const cacheLine = document.getElementById("cache");
 const pages = new Map();
 let current = "game";
 
@@ -42,8 +43,41 @@ function drawTabs() {
   );
 }
 
+async function refreshCache() {
+  const info = await invoke("cache_info").catch(() => null);
+  if (!info) {
+    return;
+  }
+  cacheLine.replaceChildren(
+    el("span", { title: "Previews and unpacked files. Your sprites and voices are kept apart." }, `Cache ${size(info.bytes)}`),
+    info.bytes ? el("button", { class: "ghost small", onclick: clearCache }, "Clear") : null,
+  );
+}
+
+async function clearCache() {
+  const yes = await confirmBox(
+    "Clear the cache?",
+    "Previews and unpacked files are deleted. Your sprites and voices are kept. The game is scanned again.",
+    "Clear",
+  );
+  if (!yes) {
+    return;
+  }
+  try {
+    await invoke("clear_cache");
+    toast("Cache cleared");
+    if (store.project.folder) {
+      await scanFolder(store.project.folder);
+    }
+  } catch (error) {
+    failed(error);
+  }
+  refreshCache();
+}
+
 export function show(key) {
   current = key;
+  refreshCache();
   for (const [name, page] of pages) {
     page.node.classList.toggle("on", name === key);
   }
@@ -207,5 +241,6 @@ async function offerUpdate() {
 }
 
 setupTheme();
+refreshCache();
 start().catch(failed);
 offerUpdate();
