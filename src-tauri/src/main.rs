@@ -110,6 +110,15 @@ async fn reopen_archives(ctx: Ctx<'_>, archives: Vec<(String, Option<String>)>) 
 }
 
 #[tauri::command]
+async fn open_nested(ctx: Ctx<'_>, source: String, entry: String, label: String) -> Result<Value, String> {
+    blocking(&ctx, move |shared| {
+        let mut engine = shared.engine.lock().unwrap();
+        game::open_nested(&mut engine, &shared.data, &source, &entry, &label)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn preview(ctx: Ctx<'_>, source: String, entry: String, kind: String) -> Result<Value, String> {
     blocking(&ctx, move |shared| {
         let mut engine = shared.engine.lock().unwrap();
@@ -322,6 +331,7 @@ fn main() {
             unlock_archives,
             reopen_archives,
             preview,
+            open_nested,
             find_lines,
             data_url,
             keep_file,
