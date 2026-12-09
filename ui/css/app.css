@@ -1447,3 +1447,69 @@ body.is-dragging [data-drop] {
   color: var(--subtle);
   font-size: 12.5px;
 }
+
+.recent-menu {
+  position: fixed;
+  z-index: 50;
+  width: min(440px, 80vw);
+  max-height: 60vh;
+  overflow: auto;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.recent-item:hover {
+  background: var(--surface-alt);
+}
+
+.recent-item .ghost.icon {
+  opacity: 0;
+}
+
+.recent-item:hover .ghost.icon {
+  opacity: 1;
+}
+
+.empty:has(.recent-list) {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 40px 8px;
+}
+
+.recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 14px;
+  text-align: left;
+}
+
+.recent-list .recent-item {
+  padding: 6px 8px;
+  gap: 8px;
+}
+
+.recent-list b {
+  font-size: 13px;
+}
+
+.recent-item > .grow {
+  min-width: 0;
+}
+
+.recent-list > .muted {
+  padding: 0 10px 4px;
+}
