@@ -48,7 +48,7 @@ Tests: `cd src-tauri && cargo test`.
 Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 
 1. Bump `version` in `src-tauri/tauri.conf.json`.
-2. Commit, then tag and push: `git tag v0.3.0 && git push origin v0.3.0`.
+2. Commit, then tag and push: `git tag v0.3.1 && git push origin v0.3.1`.
 3. The workflow builds the installer, signs the update, and publishes the release with `latest.json`. Installed copies pick it up on their next launch.
 
 The update signing key must be in the repo secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
