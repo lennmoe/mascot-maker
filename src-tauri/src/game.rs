@@ -10,15 +10,17 @@ use crate::{rpa, text};
 
 pub const IMAGE_EXTS: [&str; 12] = ["png", "jpg", "jpeg", "bmp", "webp", "gif", "tlg", "tlg5", "tlg6", "tga", "pna", "dds"];
 pub const AUDIO_EXTS: [&str; 7] = ["ogg", "wav", "mp3", "opus", "m4a", "flac", "at3"];
-pub const SCRIPT_EXTS: [&str; 20] = [
+pub const SCRIPT_EXTS: [&str; 21] = [
     "ks", "txt", "scn", "ast", "s", "sc", "tjs", "nut", "json", "lua", "scr", "csv", "sce", "org", "ss", "mes", "ws2", "isf", "rpy",
-    "rpyc",
+    "rpyc", "ps3",
 ];
 const NATIVE_AUDIO: [&str; 5] = ["ogg", "mp3", "wav", "opus", "flac"];
 const SKIP_EXTS: [&str; 24] = [
     "exe", "dll", "ini", "url", "ico", "lnk", "log", "cfg", "html", "htm", "pdf", "md", "mp4", "wmv", "avi", "mpg", "webm",
     "mkv", "ttf", "otf", "ttc", "sav", "save", "rpyb",
 ];
+const SIGNED_EXTS: [&str; 10] = ["png", "jpg", "jpeg", "ogg", "opus", "tlg", "webp", "bmp", "scn", "pimg"];
+const SIGNATURES: [&[u8]; 8] = [b"\x89PNG", b"\xFF\xD8\xFF", b"OggS", b"TLG", b"RIFF", b"BM", b"PSB\0", b"mdf\0"];
 const MAX_FILES: usize = 20_000;
 const MAX_ARCHIVES: usize = 400;
 const MAX_DEPTH: usize = 5;
@@ -42,6 +44,10 @@ pub enum Outcome {
     Ready(Value, Option<String>),
     Locked(Vec<Value>),
     Unknown,
+}
+
+fn signed_ok(bytes: &[u8]) -> bool {
+    SIGNATURES.iter().any(|signature| bytes.starts_with(signature))
 }
 
 fn ext_of(name: &str) -> String {
@@ -157,10 +163,18 @@ impl Engine {
         let image = smallest(&|name, kind| kind_of(name, kind) == "image");
         let audio = smallest(&|name, kind| kind_of(name, kind) == "audio");
         let script = smallest(&|name, _| ["ks", "txt", "tjs", "csv"].contains(&ext_of(name).as_str()));
+        let signed = smallest(&|name, _| SIGNED_EXTS.contains(&ext_of(name).as_str()));
         let probe = data.join("cache").join("probe");
         let out = probe.join(key(&[path, "probe"]));
         let mut ok = true;
-        if let Some(entry) = image {
+        if let Some(entry) = signed {
+            ok &= self
+                .call(data, json!({ "cmd": "raw", "arc": arc, "entry": entry, "out": out.with_extension("sig") }))
+                .ok()
+                .and_then(|_| fs::read(out.with_extension("sig")).ok())
+                .is_some_and(|bytes| signed_ok(&bytes));
+        }
+        if let (true, Some(entry)) = (ok, image) {
             ok &= self.call(data, json!({ "cmd": "image", "arc": arc, "entry": entry, "out": out.with_extension("png") })).is_ok();
         }
         if let (true, Some(entry)) = (ok, audio) {
@@ -361,6 +375,9 @@ pub fn scan(engine: &mut Engine, data: &Path, folder: &Path) -> Result<Value, St
             "entries": loose,
         }));
     }
+    if let Some(source) = dump_source(data, folder) {
+        sources.push(source);
+    }
     Ok(json!({ "folder": folder, "sources": sources, "locked": locked, "choices": choices }))
 }
 
@@ -409,6 +426,41 @@ pub fn open_nested(engine: &mut Engine, data: &Path, source: &str, entry: &str, 
 
 pub fn reopen(engine: &mut Engine, data: &Path, path: &str, scheme: Option<&str>) {
     let _ = engine.open(data, path, scheme, false);
+}
+
+pub fn dump_dir(data: &Path, folder: &Path) -> PathBuf {
+    let name = folder.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    data.join("dumps").join(key(&[&name]))
+}
+
+pub fn dump_count(data: &Path, folder: &Path) -> usize {
+    walk(&dump_dir(data, folder)).len()
+}
+
+fn dump_source(data: &Path, folder: &Path) -> Option<Value> {
+    let dir = dump_dir(data, folder);
+    if !dir.is_dir() {
+        return None;
+    }
+    let entries: Vec<Value> = walk(&dir)
+        .into_iter()
+        .filter_map(|(path, size)| {
+            let name = relative(&dir, &path);
+            let kind = kind_of(&name, "");
+            (kind != "other").then(|| json!([name, size, kind]))
+        })
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "path": dir,
+        "name": "Collected while playing",
+        "kind": "folder",
+        "format": "KrkrDump",
+        "scheme": null,
+        "entries": entries,
+    }))
 }
 
 fn cache_dir(data: &Path) -> PathBuf {
@@ -531,7 +583,15 @@ pub fn clean_stem(stem: &str) -> String {
 pub fn raw(engine: &mut Engine, data: &Path, source: &str, entry: &str) -> Result<(Vec<u8>, PathBuf), String> {
     let request = engine.target(data, source, entry)?;
     if let Some(file) = request["file"].as_str() {
-        return fs::read(file).map(|bytes| (bytes, PathBuf::from(file))).map_err(|e| e.to_string());
+        let bytes = fs::read(file).map_err(|e| e.to_string())?;
+        if crate::ps3::is_packed(&bytes) {
+            let out = cache_dir(data).join("raw").join(format!("{}.ps3", key(&[source, entry, "ps2"])));
+            if !out.exists() {
+                engine.call(data, json!({ "cmd": "ps2", "in": file, "out": out }))?;
+            }
+            return fs::read(&out).map(|bytes| (bytes, out)).map_err(|e| e.to_string());
+        }
+        return Ok((bytes, PathBuf::from(file)));
     }
     let out = cache_dir(data).join("raw").join(format!("{}.bin", key(&[source, entry, "raw"])));
     if !out.exists() {
@@ -661,12 +721,82 @@ mod survey {
 
     #[test]
     #[ignore]
+    fn collect_while_playing() {
+        let data = PathBuf::from(std::env::var("MM_TEST_DATA").unwrap());
+        let folder = PathBuf::from(std::env::var("MM_TEST_GAME").unwrap());
+        let out = dump_dir(&data, &folder);
+        let mut child = crate::krkrdump::start(&data, &folder, &out).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        println!("running {:?} files {}", child.try_wait(), dump_count(&data, &folder));
+        let mut engine = Engine::default();
+        let found = scan(&mut engine, &data, &folder).unwrap();
+        for source in found["sources"].as_array().unwrap() {
+            let entries = source["entries"].as_array().unwrap();
+            println!("{} {} entries, e.g. {:?}", source["name"], entries.len(), entries.iter().take(3).map(|e| e[0].as_str().unwrap()).collect::<Vec<_>>());
+            if let Some(png) = entries.iter().find(|e| e[2] == "image") {
+                println!("image {:?}", image(&mut engine, &data, source["path"].as_str().unwrap(), png[0].as_str().unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn find_scheme() {
+        let data = PathBuf::from(std::env::var("MM_TEST_DATA").unwrap());
+        let archive = std::env::var("MM_TEST_ARCHIVE").unwrap();
+        let mut entry = std::env::var("MM_TEST_ENTRY").unwrap_or_default();
+        let mut engine = Engine::default();
+        let first = engine.open_raw(&data, &archive, None).unwrap();
+        if entry.is_empty() {
+            let any = engine.open_raw(&data, &archive, Some("no encryption")).unwrap();
+            entry = any["entries"].as_array().unwrap().iter().filter(|e| e[0].as_str().unwrap().ends_with(".png")).min_by_key(|e| e[1].as_u64().unwrap()).unwrap()[0].as_str().unwrap().to_string();
+            println!("entry {entry}");
+        }
+        let choices: Vec<String> = first["choices"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
+        let out = data.join("probe.bin");
+        for scheme in choices {
+            let reply = engine.open_raw(&data, &archive, Some(&scheme)).unwrap();
+            let Some(arc) = reply["arc"].as_i64() else { continue };
+            if engine.call(&data, json!({ "cmd": "raw", "arc": arc, "entry": entry, "out": out })).is_ok() {
+                let bytes = fs::read(&out).unwrap_or_default();
+                let head: Vec<u8> = bytes.iter().take(4).copied().collect();
+                if signed_ok(&head) {
+                    println!("MATCH {scheme} {:02x?}", &bytes[..bytes.len().min(16)]);
+                }
+            }
+            let _ = engine.call(&data, json!({ "cmd": "close", "arc": arc }));
+        }
+        println!("done");
+    }
+
+    #[test]
+    #[ignore]
     fn scan_a_real_game() {
         let data = PathBuf::from(std::env::var("MM_TEST_DATA").unwrap());
         let folder = PathBuf::from(std::env::var("MM_TEST_GAME").unwrap());
         let mut engine = Engine::default();
         let started = std::time::Instant::now();
-        let found = scan(&mut engine, &data, &folder).unwrap();
+        if let Ok(one) = std::env::var("MM_TEST_ONE") {
+            match engine.open(&data, &one, None, true) {
+                Ok(Outcome::Ready(reply, scheme)) => println!("one ready {scheme:?} {}", reply["entries"].as_array().map(|e| e.len()).unwrap_or(0)),
+                Ok(Outcome::Locked(list)) => println!("one locked {}", list.iter().map(|c| c.as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join(" | ")),
+                Ok(Outcome::Unknown) => println!("one unknown"),
+                Err(error) => println!("one error {error}"),
+            }
+        }
+        let mut found = scan(&mut engine, &data, &folder).unwrap();
+        if let Ok(scheme) = std::env::var("MM_TEST_SCHEME") {
+            let paths: Vec<String> = found["locked"].as_array().unwrap().iter().map(|item| item["path"].as_str().unwrap().to_string()).collect();
+            for check in [true, false] {
+                let opened = unlock(&mut engine, &data, &folder, &paths, &scheme, check).unwrap();
+                println!("unlock check={check} -> {}", opened["sources"].as_array().unwrap().len());
+                if check {
+                    continue;
+                }
+                let list = found["sources"].as_array_mut().unwrap();
+                list.extend(opened["sources"].as_array().unwrap().iter().cloned());
+            }
+        }
         println!("scanned in {:.1}s", started.elapsed().as_secs_f64());
         for source in found["sources"].as_array().unwrap() {
             let entries = source["entries"].as_array().unwrap();
@@ -675,7 +805,24 @@ mod survey {
                 *counts.entry(entry[2].as_str().unwrap().to_string()).or_insert(0) += 1;
             }
             let sample = entries.first().map(|entry| entry[0].as_str().unwrap().to_string()).unwrap_or_default();
-            println!("{:<22} {:<11} {:?} e.g. {}", source["name"].as_str().unwrap(), source["format"].as_str().unwrap_or(""), counts, sample);
+            println!("{:<22} {:<11} {:?} {:?} e.g. {}", source["name"].as_str().unwrap(), source["format"].as_str().unwrap_or(""), source["scheme"], counts, sample);
+        }
+        for wanted in std::env::var("MM_TEST_RAW").unwrap_or_default().split(',').filter(|name| !name.is_empty()) {
+            for source in found["sources"].as_array().unwrap() {
+                if source["entries"].as_array().unwrap().iter().any(|entry| entry[0] == wanted) {
+                    match raw(&mut engine, &data, source["path"].as_str().unwrap(), wanted) {
+                        Ok((bytes, out)) => println!("--- raw {wanted} {} {} {:02x?}", bytes.len(), out.display(), &bytes[..bytes.len().min(48)]),
+                        Err(error) => println!("--- raw {wanted} ERROR {error}"),
+                    }
+                }
+            }
+        }
+        for wanted in std::env::var("MM_TEST_IMAGES").unwrap_or_default().split(',').filter(|name| !name.is_empty()) {
+            for source in found["sources"].as_array().unwrap() {
+                if source["entries"].as_array().unwrap().iter().any(|entry| entry[0] == wanted) {
+                    println!("--- {wanted} {:?}", image(&mut engine, &data, source["path"].as_str().unwrap(), wanted));
+                }
+            }
         }
         println!("locked {}", found["locked"]);
         let sources = found["sources"].as_array().unwrap().clone();
