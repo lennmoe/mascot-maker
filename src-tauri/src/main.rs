@@ -3,8 +3,10 @@
 mod bgi;
 mod game;
 mod garbro;
+mod krkrdump;
 mod pack;
 mod pickle;
+mod ps3;
 mod psb;
 mod rpa;
 mod rpyc;
@@ -31,6 +33,7 @@ const CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 struct Shared {
     data: PathBuf,
     engine: Mutex<Engine>,
+    playing: Mutex<Option<std::process::Child>>,
 }
 
 type Ctx<'a> = State<'a, Arc<Shared>>;
@@ -87,6 +90,32 @@ async fn scan_game(ctx: Ctx<'_>, folder: String) -> Result<Value, String> {
     blocking(&ctx, move |shared| {
         let mut engine = shared.engine.lock().unwrap();
         game::scan(&mut engine, &shared.data, Path::new(&folder))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn dump_start(ctx: Ctx<'_>, folder: String) -> Result<Value, String> {
+    blocking(&ctx, move |shared| {
+        let mut playing = shared.playing.lock().unwrap();
+        if let Some(child) = playing.as_mut() {
+            if matches!(child.try_wait(), Ok(None)) {
+                return Err("The game is already running.".into());
+            }
+        }
+        let folder = Path::new(&folder);
+        let out = game::dump_dir(&shared.data, folder);
+        *playing = Some(krkrdump::start(&shared.data, folder, &out)?);
+        Ok(json!({ "running": true, "files": game::dump_count(&shared.data, folder) }))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn dump_status(ctx: Ctx<'_>, folder: String) -> Result<Value, String> {
+    blocking(&ctx, move |shared| {
+        let running = shared.playing.lock().unwrap().as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+        Ok(json!({ "running": running, "files": game::dump_count(&shared.data, Path::new(&folder)) }))
     })
     .await
 }
@@ -341,7 +370,7 @@ fn main() {
             fs::create_dir_all(&data)?;
             let trimmed = data.clone();
             std::thread::spawn(move || game::trim_cache(&trimmed, CACHE_LIMIT));
-            app.manage(Arc::new(Shared { data, engine: Mutex::new(Engine::default()) }));
+            app.manage(Arc::new(Shared { data, engine: Mutex::new(Engine::default()), playing: Mutex::new(None) }));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -349,6 +378,8 @@ fn main() {
             garbro_install,
             scan_game,
             unlock_archives,
+            dump_start,
+            dump_status,
             reopen_archives,
             preview,
             open_nested,
