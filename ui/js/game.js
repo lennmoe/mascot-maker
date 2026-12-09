@@ -54,6 +54,85 @@ function remember(key, value) {
   } catch {}
 }
 
+const MAX_RECENT = 8;
+
+function recentFolders() {
+  try {
+    const list = JSON.parse(remembered("recent", "[]"));
+    return Array.isArray(list) ? list.filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function keepRecent(list) {
+  remember("recent", JSON.stringify(list.slice(0, MAX_RECENT)));
+}
+
+function rememberFolder(folder) {
+  const same = (item) => item.toLowerCase() === folder.toLowerCase();
+  keepRecent([folder, ...recentFolders().filter((item) => !same(item))]);
+}
+
+function forgetFolder(folder) {
+  keepRecent(recentFolders().filter((item) => item !== folder));
+}
+
+function folderName(folder) {
+  return folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+}
+
+function recentRow(folder, pick, redraw) {
+  return el(
+    "div",
+    { class: "recent-item", title: folder, onclick: () => pick(folder) },
+    icon("folder"),
+    el("div", { class: "grow ellipsis" }, el("b", {}, folderName(folder)), el("div", { class: "muted small ellipsis" }, folder)),
+    el(
+      "button",
+      {
+        class: "ghost icon small",
+        title: "Remove from the list",
+        onclick: (event) => {
+          event.stopPropagation();
+          forgetFolder(folder);
+          redraw();
+        },
+      },
+      icon("x"),
+    ),
+  );
+}
+
+function recentMenu(anchor) {
+  document.querySelector(".recent-menu")?.remove();
+  const menu = el("div", { class: "recent-menu" });
+  const close = () => {
+    menu.remove();
+    document.removeEventListener("mousedown", outside);
+    document.removeEventListener("keydown", escape);
+  };
+  const outside = (event) => !menu.contains(event.target) && !anchor.contains(event.target) && close();
+  const escape = (event) => event.key === "Escape" && close();
+  const pick = (folder) => {
+    close();
+    scanFolder(folder).catch(failed);
+  };
+  const fillMenu = () => {
+    const list = recentFolders();
+    fill(menu, list.length ? list.map((folder) => recentRow(folder, pick, fillMenu)) : el("div", { class: "muted small", style: { padding: "8px 10px" } }, "No recent folders yet."));
+  };
+  fillMenu();
+  const box = anchor.getBoundingClientRect();
+  menu.style.left = `${box.left}px`;
+  menu.style.top = `${box.bottom + 6}px`;
+  document.body.append(menu);
+  setTimeout(() => {
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+  });
+}
+
 const ui = {
   source: -1,
   filter: "image",
@@ -87,6 +166,7 @@ export async function scanFolder(folder) {
   draw();
   try {
     const found = await invoke("scan_game", { folder });
+    rememberFolder(folder);
     store.game = { folder, sources: found.sources, locked: found.locked, choices: found.choices };
     store.project.folder = folder;
     store.save();
@@ -99,8 +179,12 @@ export async function scanFolder(folder) {
       }
     }
     for (const [scheme, paths] of byScheme) {
-      await unlock(paths, scheme, false, true);
+      await unlock(paths, scheme, true, true);
     }
+    for (const item of store.game.locked) {
+      delete store.project.schemes[item.path];
+    }
+    store.save();
   } finally {
     ui.busy = false;
     sortSources(store.game.sources);
@@ -122,11 +206,84 @@ async function unlock(paths, scheme, check, quiet = false) {
     if (reply.sources.length) {
       toast(`${reply.sources.length} archive${reply.sources.length === 1 ? "" : "s"} unlocked`);
     } else {
-      toast("That game didn't work. Try another title, or “Open anyway”.", { bad: true });
+      toast(
+        kirikiriLocked()
+          ? "That key doesn't fit. Try another title, or “Collect while playing” to save files as the game opens them."
+          : "That key doesn't fit. Try another title. If none fit, the game was probably updated after GARbro learned its key.",
+        { bad: true },
+      );
     }
   }
   draw();
   store.emit("sources");
+}
+
+function kirikiriLocked() {
+  return store.game.locked.some((item) => /\.xp3$/i.test(item.name));
+}
+
+function collectWhilePlaying() {
+  const folder = store.game.folder;
+  modal((box, close) => {
+    const status = el("p", { class: "small" });
+    const start = el("button", { class: "primary" }, icon("play"), " Start the game");
+    const done = el("button", { onclick: () => finish() }, "Done");
+    let polling = false;
+    const finish = async () => {
+      polling = false;
+      close();
+      await scanFolder(folder);
+    };
+    const show = (reply) => {
+      status.textContent = reply.running
+        ? `The game is running. ${reply.files} file${reply.files === 1 ? "" : "s"} saved so far.`
+        : `${reply.files} file${reply.files === 1 ? "" : "s"} saved.`;
+    };
+    const poll = async () => {
+      while (polling && box.isConnected) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        if (!polling || !box.isConnected) {
+          return;
+        }
+        try {
+          const reply = await invoke("dump_status", { folder });
+          show(reply);
+          if (!reply.running) {
+            await finish();
+          }
+        } catch (error) {
+          polling = false;
+          failed(error);
+        }
+      }
+    };
+    start.onclick = async () => {
+      start.disabled = true;
+      start.textContent = "Starting…";
+      try {
+        show(await invoke("dump_start", { folder }));
+        start.style.display = "none";
+        polling = true;
+        poll();
+      } catch (error) {
+        failed(error);
+        start.disabled = false;
+        start.replaceChildren(icon("play"), " Start the game");
+      }
+    };
+    box.append(
+      el("h2", {}, "Collect while playing"),
+      el(
+        "p",
+        { class: "muted small" },
+        "GARbro doesn't have the key for this game, so Mascot Maker starts the game with KrkrDump and saves every file the game opens. Play the scenes you want: sprites are saved when characters appear, voices when they're spoken, and scripts when a scene starts.",
+      ),
+      el("p", { class: "muted small" }, "For a Steam game, open Steam first. Close the game when you're done and the files show up as “Collected while playing”."),
+      status,
+      el("div", { class: "row", style: { justifyContent: "flex-end" } }, done, start),
+    );
+    invoke("dump_status", { folder }).then((reply) => reply.files && show(reply), () => {});
+  });
 }
 
 function schemePicker() {
@@ -562,6 +719,7 @@ function draw() {
   refs.path.textContent = game.folder || "No game opened yet";
   refs.rescan.disabled = !game.folder || ui.busy;
   refs.open.disabled = ui.busy;
+  refs.recent.disabled = ui.busy;
   fill(refs.banner);
   refs.banner.style.display = "none";
   if (game.locked.length && !ui.busy) {
@@ -570,6 +728,7 @@ function draw() {
       icon("lock"),
       el("span", { class: "grow" }, `${game.locked.length} archive${game.locked.length === 1 ? " is" : "s are"} encrypted.`),
       el("button", { class: "small primary", onclick: schemePicker }, "Pick the game"),
+      kirikiriLocked() ? el("button", { class: "small", onclick: collectWhilePlaying }, icon("play"), " Collect while playing") : null,
     );
   }
   if (ui.busy) {
@@ -579,6 +738,7 @@ function draw() {
     return;
   }
   if (!game.sources.length) {
+    const recent = game.folder ? [] : recentFolders();
     fill(
       refs.sources,
       el(
@@ -586,6 +746,14 @@ function draw() {
         { class: "empty" },
         el("b", {}, game.folder ? "Nothing GARbro can open here" : "Open a game folder"),
         game.folder ? "Try the folder with the game's .exe." : "Pick the folder where the visual novel is installed.",
+        recent.length
+          ? el(
+              "div",
+              { class: "recent-list" },
+              el("div", { class: "muted small" }, "Recent"),
+              recent.map((folder) => recentRow(folder, (pick) => scanFolder(pick).catch(failed), draw)),
+            )
+          : null,
       ),
     );
   } else {
@@ -598,6 +766,8 @@ export function gamePage() {
   const path = el("span", { class: "muted small ellipsis grow" });
   const open = el("button", { class: "primary" }, icon("folder"), " Open game folder");
   const rescan = el("button", { class: "ghost" }, icon("refresh"), " Rescan");
+  const recent = el("button", { class: "ghost", title: "Folders you opened before" }, icon("clock"), " Recent");
+  recent.onclick = () => (document.querySelector(".recent-menu") ? document.querySelector(".recent-menu").remove() : recentMenu(recent));
   const search = el("input", { type: "search", placeholder: "Filter by name", style: { width: "140px" } });
   const chips = el(
     "div",
@@ -647,7 +817,7 @@ export function gamePage() {
   const node = el(
     "section",
     {},
-    el("div", { class: "toolbar" }, open, path, rescan),
+    el("div", { class: "toolbar" }, open, recent, path, rescan),
     hint("Open the game's folder, pick an archive on the left, then click files to preview them. Good pictures go to the composer, good voices go to a moment."),
     banner,
     el(
@@ -667,6 +837,7 @@ export function gamePage() {
   refs = {
     path,
     open,
+    recent,
     rescan,
     chips,
     sort,
