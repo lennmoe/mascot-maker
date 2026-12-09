@@ -83,10 +83,10 @@ fn client() -> Result<reqwest::blocking::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn install(data: &Path, progress: impl Fn(Value)) -> Result<Value, String> {
+pub fn download_latest(repo: &str, zip_path: &Path, progress: impl Fn(Value)) -> Result<String, String> {
     let client = client()?;
     let release: Value = client
-        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .get(format!("https://api.github.com/repos/{repo}/releases/latest"))
         .send()
         .and_then(|reply| reply.error_for_status())
         .map_err(|e| format!("Couldn't reach GitHub: {e}"))?
@@ -98,21 +98,22 @@ pub fn install(data: &Path, progress: impl Fn(Value)) -> Result<Value, String> {
         .into_iter()
         .flatten()
         .find(|asset| asset["name"].as_str().is_some_and(|name| name.to_lowercase().ends_with(".zip")))
-        .ok_or("The latest GARbro-Mod release has no zip.")?;
-    let url = asset["browser_download_url"].as_str().ok_or("The GARbro download link is missing.")?;
+        .ok_or("The latest release has no zip.")?;
+    let url = asset["browser_download_url"].as_str().ok_or("The download link is missing.")?;
 
     let mut reply = client
         .get(url)
         .send()
         .and_then(|reply| reply.error_for_status())
-        .map_err(|e| format!("Couldn't download GARbro: {e}"))?;
+        .map_err(|e| format!("Couldn't download {repo}: {e}"))?;
     let total = reply.content_length().unwrap_or(0);
-    fs::create_dir_all(data).map_err(|e| e.to_string())?;
-    let zip_path = data.join("garbro.zip.part");
-    let mut file = File::create(&zip_path).map_err(|e| e.to_string())?;
+    if let Some(parent) = zip_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut file = File::create(zip_path).map_err(|e| e.to_string())?;
     let (mut done, mut buffer, mut last) = (0u64, vec![0u8; 1 << 16], 0u64);
     loop {
-        let read = reply.read(&mut buffer).map_err(|e| format!("The GARbro download stopped: {e}"))?;
+        let read = reply.read(&mut buffer).map_err(|e| format!("The download stopped: {e}"))?;
         if read == 0 {
             break;
         }
@@ -125,10 +126,16 @@ pub fn install(data: &Path, progress: impl Fn(Value)) -> Result<Value, String> {
     }
     drop(file);
     progress(json!({ "done": done, "total": total, "unpacking": true }));
+    Ok(tag)
+}
+
+pub fn install(data: &Path, progress: impl Fn(Value)) -> Result<Value, String> {
+    let zip_path = data.join("garbro.zip.part");
+    let tag = download_latest(REPO, &zip_path, progress)?;
 
     let staging = data.join("garbro.new");
     let _ = fs::remove_dir_all(&staging);
-    let unpacked = unpack(&zip_path, &staging);
+    let unpacked = unpack(&zip_path, &staging, "GameRes.dll");
     let _ = fs::remove_file(&zip_path);
     unpacked?;
     let target = dir(data);
@@ -139,9 +146,9 @@ pub fn install(data: &Path, progress: impl Fn(Value)) -> Result<Value, String> {
     Ok(status(data))
 }
 
-fn unpack(zip_path: &Path, target: &Path) -> Result<(), String> {
+pub fn unpack(zip_path: &Path, target: &Path, marker: &str) -> Result<(), String> {
     let mut zip = zip::ZipArchive::new(File::open(zip_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let root = common_root(&mut zip);
+    let root = common_root(&mut zip, marker);
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
         let Some(name) = entry.enclosed_name() else {
@@ -168,19 +175,20 @@ fn unpack(zip_path: &Path, target: &Path) -> Result<(), String> {
         let mut file = File::create(&out).map_err(|e| e.to_string())?;
         std::io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
     }
-    if !target.join("GameRes.dll").exists() {
-        return Err("That GARbro download doesn't contain GameRes.dll.".into());
+    if !target.join(marker).exists() {
+        return Err(format!("That download doesn't contain {marker}."));
     }
     Ok(())
 }
 
-fn common_root(zip: &mut zip::ZipArchive<File>) -> Option<PathBuf> {
-    let has_top = zip.file_names().any(|name| name == "GameRes.dll");
+fn common_root(zip: &mut zip::ZipArchive<File>, marker: &str) -> Option<PathBuf> {
+    let has_top = zip.file_names().any(|name| name == marker);
     if has_top {
         return None;
     }
+    let nested = format!("/{marker}");
     zip.file_names()
-        .find(|name| name.ends_with("/GameRes.dll"))
+        .find(|name| name.ends_with(&nested))
         .and_then(|name| Path::new(name).parent().map(Path::to_path_buf))
 }
 
