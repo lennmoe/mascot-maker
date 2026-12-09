@@ -112,6 +112,8 @@ namespace MascotMaker
                     return Audio(request);
                 case "raw":
                     return Raw(request);
+                case "ps2":
+                    return Ps2(request);
                 case "ping":
                     return new JObject { { "ok", true } };
                 default:
@@ -601,6 +603,21 @@ namespace MascotMaker
                     return new JObject { { "file", target }, { "source", format } };
                 }
             }
+        }
+
+        static JObject Ps2(JObject request)
+        {
+            var type = typeof(GameRes.Formats.AutoEntry).Assembly.GetType("GameRes.Formats.Purple.CpzOpener");
+            var unpack = type == null ? null : type.GetMethod("UnpackPs2", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            if (unpack == null)
+            {
+                return Fail("This GARbro can't read CMVS scripts.");
+            }
+            var target = (string)request["out"];
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            var output = (byte[])unpack.Invoke(null, new object[] { File.ReadAllBytes((string)request["in"]) });
+            File.WriteAllBytes(target, output);
+            return new JObject { { "file", target } };
         }
 
         static JObject Raw(JObject request)
