@@ -18,9 +18,12 @@ Open a game's folder, pull out its character sprites and voice lines, put a spri
 | Ren'Py (`.rpa`, including Ren'Py 8) | ✓ (read natively) | ✓ from compiled `.rpyc` scripts |
 | BGI / Ethornell (`.arc`) | ✓ | ✓ from compiled scripts |
 | Kirikiri / Kirikiri Z (`.xp3`) | ✓ (pick the game for encrypted archives), layered `.pimg` pictures | ✓ from `.ks` and compiled `.scn` scripts |
+| CMVS / Purple Software (`.cpz`) | ✓ | ✓ from compiled `.ps3` scripts |
 | Anything else [GARbro](https://github.com/crskycode/GARbro) opens (Siglus, CatSystem2, Majiro, NScripter, Artemis, QLIE…) | ✓ | only when the scripts are plain text |
 
 Archive reading for most engines comes from GARbro-Mod. Mascot Maker downloads it on first launch and keeps it in its own folder.
+
+Some Kirikiri games use a key GARbro doesn't have yet, often after a Steam update. For those, **Collect while playing** starts the game with [KrkrDump](https://github.com/crskycode/KrkrDump) and saves every file the game opens. Play the scenes you want, close the game, and the files show up as "Collected while playing". Steam games need Steam to be open.
 
 ## Install
 
