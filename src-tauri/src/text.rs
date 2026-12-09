@@ -6,8 +6,34 @@ const LOOK_AHEAD: usize = 8;
 const MAX_TEXT: usize = 300;
 const AUDIO_SUFFIXES: [&str; 6] = [".ogg", ".wav", ".mp3", ".opus", ".m4a", ".flac"];
 
+fn utf16(units: impl Iterator<Item = u16>) -> String {
+    char::decode_utf16(units).map(|c| c.unwrap_or('\u{FFFD}')).collect()
+}
+
+fn descramble(bytes: &[u8]) -> Option<String> {
+    if bytes.len() < 5 || bytes[0..2] != [0xFE, 0xFE] || bytes[3..5] != [0xFF, 0xFE] {
+        return None;
+    }
+    let rest = &bytes[5..];
+    let units = |data: &[u8]| data.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<u16>>();
+    match bytes[2] {
+        0 => Some(utf16(units(rest).into_iter().map(|c| if c >= 0x20 { c ^ (((c & 0xFE) << 8) ^ 1) } else { c }))),
+        1 => Some(utf16(units(rest).into_iter().map(|c| ((c & 0xAAAA) >> 1) | ((c & 0x5555) << 1)))),
+        2 => {
+            use std::io::Read;
+            let mut out = Vec::new();
+            flate2::read::ZlibDecoder::new(rest.get(16..)?).read_to_end(&mut out).ok()?;
+            let body = out.strip_prefix(&[0xFF, 0xFE]).unwrap_or(&out);
+            Some(utf16(units(body).into_iter()))
+        }
+        _ => None,
+    }
+}
+
 pub fn decode(bytes: &[u8]) -> Option<String> {
-    let text = if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+    let text = if let Some(text) = descramble(bytes) {
+        text
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         let (text, _, _) = encoding_rs::UTF_16LE.decode(rest);
         text.into_owned()
     } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
@@ -41,6 +67,9 @@ pub fn script_text(bytes: &[u8]) -> Option<String> {
     }
     if crate::scn::is_scn(bytes) {
         return crate::scn::text(bytes);
+    }
+    if crate::ps3::is_script(bytes) {
+        return crate::ps3::text(bytes);
     }
     decode(bytes)
 }
@@ -235,6 +264,29 @@ mod tests {
         let found = link(&[("a.ks".into(), script.into())], &stems(&["aaa_001", "aaa_002"]));
         assert!(!found.contains_key("aaa_001"));
         assert_eq!(found["aaa_002"].text, "hello");
+    }
+
+    #[test]
+    fn reads_scrambled_kirikiri_text() {
+        let line: Vec<u16> = "@voice yos001\r\n「おはよう」".encode_utf16().collect();
+        let pack = |mode: u8, units: Vec<u16>| {
+            let mut out = vec![0xFE, 0xFE, mode, 0xFF, 0xFE];
+            out.extend(units.iter().flat_map(|u| u.to_le_bytes()));
+            out
+        };
+        let zero = line.iter().map(|&c| if c >= 0x20 { c ^ (((c & 0xFE) << 8) ^ 1) } else { c }).collect();
+        let one = line.iter().map(|&c| ((c & 0xAAAA) >> 1) | ((c & 0x5555) << 1)).collect();
+        assert_eq!(decode(&pack(0, zero)).unwrap(), "@voice yos001\r\n「おはよう」");
+        assert_eq!(decode(&pack(1, one)).unwrap(), "@voice yos001\r\n「おはよう」");
+        let raw: Vec<u8> = line.iter().flat_map(|u| u.to_le_bytes()).collect();
+        let mut zipped = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut zipped, &raw).unwrap();
+        let zipped = zipped.finish().unwrap();
+        let mut two = vec![0xFE, 0xFE, 2, 0xFF, 0xFE];
+        two.extend((zipped.len() as u64).to_le_bytes());
+        two.extend((raw.len() as u64).to_le_bytes());
+        two.extend(zipped);
+        assert_eq!(decode(&two).unwrap(), "@voice yos001\r\n「おはよう」");
     }
 
     #[test]
