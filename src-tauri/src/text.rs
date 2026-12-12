@@ -71,6 +71,9 @@ pub fn script_text(bytes: &[u8]) -> Option<String> {
     if crate::ps3::is_script(bytes) {
         return crate::ps3::text(bytes);
     }
+    if crate::mware::is_script(bytes) {
+        return crate::mware::text(bytes);
+    }
     decode(bytes)
 }
 
