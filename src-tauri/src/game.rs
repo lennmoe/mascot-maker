@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::garbro::Bridge;
-use crate::{rpa, text};
+use crate::{npk, rpa, text};
 
 pub const IMAGE_EXTS: [&str; 12] = ["png", "jpg", "jpeg", "bmp", "webp", "gif", "tlg", "tlg5", "tlg6", "tga", "pna", "dds"];
 pub const AUDIO_EXTS: [&str; 7] = ["ogg", "wav", "mp3", "opus", "m4a", "flac", "at3"];
@@ -32,6 +32,7 @@ pub struct Engine {
     generation: u64,
     open: HashMap<String, Opened>,
     rpa: HashMap<String, HashMap<String, rpa::Entry>>,
+    npk: HashMap<String, npk::Archive>,
 }
 
 struct Opened {
@@ -213,7 +214,23 @@ impl Engine {
         Ok(&self.rpa[source])
     }
 
+    fn npk_index(&mut self, source: &str) -> Result<&npk::Archive, String> {
+        if !self.npk.contains_key(source) {
+            let archive = npk::open(Path::new(source))?;
+            self.npk.insert(source.to_string(), archive);
+        }
+        Ok(&self.npk[source])
+    }
+
     pub fn target(&mut self, data: &Path, source: &str, entry: &str) -> Result<Value, String> {
+        if self.npk.contains_key(source) {
+            let ext = ext_of(entry);
+            let out = cache_dir(data).join("npk").join(format!("{}.{}", key(&[source, entry, "npk"]), if ext.is_empty() { "bin" } else { &ext }));
+            if !out.exists() {
+                self.npk_index(source)?.extract(Path::new(source), entry, &out)?;
+            }
+            return Ok(json!({ "file": out, "unpacked": true }));
+        }
         if self.rpa.contains_key(source) || rpa::is_rpa(Path::new(source)) {
             let found = self.rpa_index(source)?.get(entry).cloned().ok_or("That file isn't in the archive.")?;
             let ext = ext_of(entry);
@@ -337,6 +354,20 @@ pub fn scan(engine: &mut Engine, data: &Path, folder: &Path) -> Result<Value, St
         }
         tried += 1;
         let text = path.to_string_lossy().to_string();
+        if npk::is_npk(&path) {
+            if let Ok(archive) = engine.npk_index(&text) {
+                let entries: Vec<Value> = archive.entries.iter().map(|entry| json!([entry.name, entry.size, kind_of(&entry.name, "")])).collect();
+                sources.push(json!({
+                    "path": path,
+                    "name": relative(folder, &path),
+                    "kind": "archive",
+                    "format": "Nitro+ NPK",
+                    "scheme": archive.game,
+                    "entries": entries,
+                }));
+                continue;
+            }
+        }
         if rpa::is_rpa(&path) {
             if let Ok(index) = engine.rpa_index(&text) {
                 let mut entries: Vec<&rpa::Entry> = index.values().collect();
@@ -616,7 +647,7 @@ pub fn script(engine: &mut Engine, data: &Path, source: &str, entry: &str) -> Re
 }
 
 pub fn clear_cache(data: &Path) {
-    for folder in ["images", "audio", "raw", "probe", "rpa", "nested"] {
+    for folder in ["images", "audio", "raw", "probe", "rpa", "nested", "npk"] {
         let _ = fs::remove_dir_all(cache_dir(data).join(folder));
     }
 }
@@ -874,6 +905,11 @@ mod survey {
         }
         let lines = text::link(&texts, &stems);
         println!("linked {} of {} voices from {} scripts in {:.1}s", lines.len(), stems.len(), texts.len(), started.elapsed().as_secs_f64());
+        for wanted in std::env::var("MM_TEST_LINES").unwrap_or_default().split(',').filter(|name| !name.is_empty()) {
+            if let Some(line) = lines.get(wanted) {
+                println!("{wanted} [{}] {} ({})", line.speaker, line.text, line.script);
+            }
+        }
         let mut keys: Vec<_> = lines.keys().collect();
         keys.sort();
         for key in keys.iter().step_by((keys.len() / 10).max(1)).take(10) {
