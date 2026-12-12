@@ -1,0 +1,15 @@
+{
+  "version": "0.3.3",
+  "notes": "See the changes below, or just let the app update itself.",
+  "pub_date": "2026-12-12T19:16:10.782Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2pBbi9sV3I0eFk1ZGdzSE4rTmxjMXZpZGRpdFZodjRUcStQK2laUENNdllVREYwaUF6RFlrTjM2MDhUS3EzSk1KMnNGU0ZjRHhNNVFUVE5CZWVCeXcwN2lOUFBHNmc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTAyOTY3CWZpbGU6TWFzY290IE1ha2VyXzAuMy4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjMuMwpJZTJmMm1lRTJ0Z3F4SVBucG9pVm1GMzU0US85VzQzaFJFaHFySldPM2l3YnV0eWJnZE9yYlVNSFArckdtck50QUJhTXd1V21MbDl3WHZ2bFpKcmRBZz09Cg==",
+      "url": "https://github.com/lennmoe/mascot-maker/releases/download/v0.3.3/Mascot.Maker_0.3.3_x64-setup.exe"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2pBbi9sV3I0eFk1ZGdzSE4rTmxjMXZpZGRpdFZodjRUcStQK2laUENNdllVREYwaUF6RFlrTjM2MDhUS3EzSk1KMnNGU0ZjRHhNNVFUVE5CZWVCeXcwN2lOUFBHNmc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTAyOTY3CWZpbGU6TWFzY290IE1ha2VyXzAuMy4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjMuMwpJZTJmMm1lRTJ0Z3F4SVBucG9pVm1GMzU0US85VzQzaFJFaHFySldPM2l3YnV0eWJnZE9yYlVNSFArckdtck50QUJhTXd1V21MbDl3WHZ2bFpKcmRBZz09Cg==",
+      "url": "https://github.com/lennmoe/mascot-maker/releases/download/v0.3.3/Mascot.Maker_0.3.3_x64-setup.exe"
+    }
+  }
+}
