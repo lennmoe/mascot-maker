@@ -4,6 +4,8 @@ mod bgi;
 mod game;
 mod garbro;
 mod krkrdump;
+mod mware;
+mod npk;
 mod pack;
 mod pickle;
 mod ps3;
